@@ -1,66 +1,18 @@
---[[
-    SaltWare UI Library v1.3  (loadstring-ready)
-
-    USAGE (in your own script):
-
-        local SaltWare = loadstring(game:HttpGet("YOUR_RAW_LINK"))()
-
-        local Window = SaltWare:CreateWindow({
-            Name = "My Hub",             -- window title
-            Version = "2.0",             -- shown under the title ("v2.0")
-            Footer = "made by me",       -- sidebar footer text
-            Logo = "rbxassetid://123",   -- or just 123
-            Theme = "Dark",              -- Dark / Midnight / Light
-            AccentColor = Color3.fromRGB(220, 55, 65),
-            ToggleKey = Enum.KeyCode.RightShift,
-            Size = Vector2.new(640, 410),
-            Demo = false,                -- false (default) = no Demo tab at all
-        })
-
-        local Tab = Window:CreateTab({ Name = "Main", Icon = "home", Description = "Main page" })
-        local Section = Tab:CreateSection("Features", "rocket")
-        Section:CreateToggle({ Name = "Speed", Callback = function(v) end })
-
-    Every Create* method also has an Add* alias (AddTab, AddSection, AddToggle, ...).
-
-    CHANGE ANYTHING AT RUNTIME:
-        Window:SetName("New name")      Window:SetVersion("3.0")     Window:SetFooter("text")
-        Window:SetLogo(123456)          Window:SetTheme("Midnight")  Window:SetAccent(Color3)
-        Window:SetScale(1.1)            Window:SetSize(700, 450)     Window:SetToggleKey(KeyCode)
-        Window:ShowDemo()               Window:RemoveDemo()
-        Tab:SetName("x")                Tab:SetDescription("x")      Tab:SetIcon("eye")
-        Section:SetTitle("x")
-        Toggle/Button/Keybind: :SetName(x) :SetDescription(x)       Slider/Input/Dropdown: :SetName(x)
-
-    Icons (white PNGs in Dark/Midnight, black PNGs in Light):
-           home, profile (user), settings, other (dots, more), eye, rocket
-           + built-in vector icons: info, grid, menu, close, minimize, chevron, bolt, star, search
-           + any asset: Icon = "rbxassetid://123" or Icon = 123
-           + Library:RegisterIcon("name", 123456)
-
-    - PC: toggle with RightShift (configurable in Settings). Mobile: floating launcher + bottom bar.
-    - Settings tab is built in and protected (cannot be removed).
-    - Persistence: pass Storage = { Load = function() return table end, Save = function(table) end }.
-]]
-
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
+local HttpService = game:GetService("HttpService")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 local Library = {
-    Version = "1.3.0",
+    Version = "1.4.0",
     Discord = "https://discord.gg/BancKBFFNR",
     Footer = "made by rayware🤍",
-    Demo = false, -- default for every window; override with CreateWindow({ Demo = true })
+    Demo = false,
     DefaultLogo = "rbxassetid://123192548847367",
 }
-
---------------------------------------------------------------------------------
--- Icon assets: white PNGs for dark themes, black PNGs for the Light theme
---------------------------------------------------------------------------------
 
 local AssetIcons = {
     home = "rbxassetid://99922402206260",
@@ -74,7 +26,6 @@ local AssetIcons = {
     rocket = "rbxassetid://96041201123190",
 }
 
--- Black icons used only in the Light theme (the white set above is used in Dark / Midnight)
 local AssetIconsLight = {
     eye = "rbxassetid://85285050634027",
     home = "rbxassetid://125273639225740",
@@ -86,10 +37,6 @@ local AssetIconsLight = {
     profile = "rbxassetid://81121030762842",
     user = "rbxassetid://81121030762842",
 }
-
---------------------------------------------------------------------------------
--- Themes (frozen: scripts using the library cannot overwrite them)
---------------------------------------------------------------------------------
 
 local function deepFreeze(t)
     for _, v in pairs(t) do
@@ -153,10 +100,6 @@ local SizePresets = {
 local SizeOptions = { "Compact", "Default", "Large", "Huge" }
 local SpeedPresets = { Slow = 1.6, Normal = 1, Fast = 0.6 }
 local SpeedOptions = { "Slow", "Normal", "Fast" }
-
---------------------------------------------------------------------------------
--- Generic helpers
---------------------------------------------------------------------------------
 
 local Motion = { Reduce = false, Speed = 1 }
 local tweenStore = setmetatable({}, { __mode = "k" })
@@ -237,7 +180,6 @@ local function safeCall(fn, ...)
     if not ok then warn("[SaltWare] callback error: " .. tostring(err)) end
 end
 
--- Connection scope: everything connected through a scope is disconnected on destroy().
 local function newScope()
     local s = { conns = {}, cleanups = {}, children = {}, dead = false }
     function s.connect(signal, fn)
@@ -262,11 +204,6 @@ local function newScope()
     return s
 end
 
---------------------------------------------------------------------------------
--- Vector icon registry (fallback icons, built from Frames; 18x18 grid)
--- Builders return a list of { inst = Instance, prop = "ColorProp" }.
---------------------------------------------------------------------------------
-
 local IconBuilders = {}
 
 local function iconBar(parent, cx, cy, length, thick, rot)
@@ -279,7 +216,6 @@ local function iconBar(parent, cx, cy, length, thick, rot)
     return { inst = f, prop = "BackgroundColor3" }
 end
 
--- outline box; x/y/w/h describe the OUTER visual bounds (stroke is drawn outside the frame)
 local function iconRing(parent, x, y, w, h, thick, radius)
     local f = make("Frame", {
         Position = UDim2.fromOffset(x + thick, y + thick),
@@ -352,9 +288,6 @@ IconBuilders.star = function(c)
     return parts
 end
 
-
--- Public: register your own icon. Pass an image asset (number or "rbxassetid://...")
--- or a builder function(canvas, Kit) that returns a list of parts.
 Library.IconKit = { Bar = iconBar, Ring = iconRing }
 function Library:RegisterIcon(name, source)
     if type(name) ~= "string" then
@@ -376,9 +309,101 @@ function Library:RegisterIcon(name, source)
     return false
 end
 
---------------------------------------------------------------------------------
--- Window
---------------------------------------------------------------------------------
+local function sanitizeName(s)
+    s = tostring(s or "")
+    s = string.gsub(s, "[^%w%-%_ ]", "")
+    s = string.gsub(s, "^%s+", "")
+    s = string.gsub(s, "%s+$", "")
+    return (string.sub(s, 1, 40))
+end
+
+local function sortedNames(names)
+    table.sort(names, function(a, b) return string.lower(a) < string.lower(b) end)
+    return names
+end
+
+local function makeFileBackend(folderName)
+    local ok = type(writefile) == "function" and type(readfile) == "function"
+        and type(isfile) == "function" and type(makefolder) == "function"
+        and type(isfolder) == "function" and type(listfiles) == "function"
+    if not ok then return nil end
+
+    local root = "SaltWare"
+    local baseDir = root .. "/" .. folderName
+    local cfgDir = baseDir .. "/configs"
+    local settingsPath = baseDir .. "/settings.json"
+
+    local function ensureDirs()
+        for _, p in ipairs({ root, baseDir, cfgDir }) do
+            local exists = false
+            pcall(function() exists = isfolder(p) end)
+            if not exists then pcall(makefolder, p) end
+        end
+    end
+    local function cfgPath(name) return cfgDir .. "/" .. name .. ".json" end
+
+    local backend = { Settings = {}, Configs = {} }
+
+    function backend.Settings.Load()
+        ensureDirs()
+        if isfile(settingsPath) then
+            return HttpService:JSONDecode(readfile(settingsPath))
+        end
+        return {}
+    end
+
+    function backend.Settings.Save(data)
+        ensureDirs()
+        writefile(settingsPath, HttpService:JSONEncode(data))
+    end
+
+    function backend.Configs.List()
+        ensureDirs()
+        local names = {}
+        for _, f in ipairs(listfiles(cfgDir)) do
+            local n = string.match(tostring(f), "([^/\\]+)%.json$")
+            if n then names[#names + 1] = n end
+        end
+        return sortedNames(names)
+    end
+
+    function backend.Configs.Read(name)
+        local p = cfgPath(name)
+        if not isfile(p) then error("Config not found") end
+        return HttpService:JSONDecode(readfile(p))
+    end
+
+    function backend.Configs.Write(name, data)
+        ensureDirs()
+        writefile(cfgPath(name), HttpService:JSONEncode(data))
+    end
+
+    function backend.Configs.Delete(name)
+        if type(delfile) ~= "function" then error("delfile is not supported by this executor") end
+        local p = cfgPath(name)
+        if isfile(p) then delfile(p) end
+    end
+
+    return backend
+end
+
+local function makeMemoryConfigs()
+    local data = {}
+    local store = {}
+    function store.List()
+        local names = {}
+        for n in pairs(data) do names[#names + 1] = n end
+        return sortedNames(names)
+    end
+    function store.Read(name)
+        local d = data[name]
+        if not d then error("Config not found") end
+        return d
+    end
+    function store.Write(name, d) data[name] = d end
+    function store.Delete(name) data[name] = nil end
+    return store
+end
 
 local TOPBAR_H = 46
 local SIDEBAR_W = 150
@@ -406,9 +431,27 @@ function Library:CreateWindow(config)
     end
 
     local Window = {}
-    local storage = type(config.Storage) == "table" and config.Storage or nil
 
-    -- persisted-settings validation ------------------------------------------
+    local folderName = sanitizeName(config.ConfigFolder or config.Name or config.Title or "SaltWare")
+    if folderName == "" then folderName = "SaltWare" end
+    local fileBackend = makeFileBackend(folderName)
+
+    local storage
+    if type(config.Storage) == "table" then
+        storage = config.Storage
+    elseif config.Storage ~= false and fileBackend then
+        storage = fileBackend.Settings
+    end
+
+    local cfgStore, cfgPersistent
+    if type(config.ConfigStorage) == "table" then
+        cfgStore, cfgPersistent = config.ConfigStorage, true
+    elseif fileBackend then
+        cfgStore, cfgPersistent = fileBackend.Configs, true
+    else
+        cfgStore, cfgPersistent = makeMemoryConfigs(), false
+    end
+
     local function validateSaved(data)
         local out = {}
         if type(data) ~= "table" then return out end
@@ -432,6 +475,10 @@ function Library:CreateWindow(config)
         if type(data.ToggleKey) == "string" then
             local ok, key = pcall(function() return Enum.KeyCode[data.ToggleKey] end)
             if ok and key then out.ToggleKey = key end
+        end
+        if type(data.Autoload) == "string" then
+            local n = sanitizeName(data.Autoload)
+            if n ~= "" then out.Autoload = n end
         end
         return out
     end
@@ -478,6 +525,7 @@ function Library:CreateWindow(config)
         Scale = snapScale(saved.Scale or defaults.Scale),
         SpeedName = saved.Speed or defaults.Speed,
         Size = saved.Size or startSize,
+        Autoload = saved.Autoload,
         Open = false, Minimized = false, Mobile = false, Ready = false,
         Tabs = {}, Active = nil, UserSelected = false, AutoSelected = false,
         Destroyed = false, Listening = false,
@@ -492,10 +540,32 @@ function Library:CreateWindow(config)
     local basePos = UDim2.fromScale(0.5, 0.5)
     local searchQuery = ""
 
-    ----------------------------------------------------------------------------
-    -- Theme bindings: objects register a color function; theme changes retint
-    -- them in place (no interface rebuild).
-    ----------------------------------------------------------------------------
+    local configList = {}
+    local configIndex = {}
+
+    local function trackConfig(cs, tabObj, sectionName, cfg, fallbackName, get, set)
+        if tabObj.NoConfig or cfg.Save == false then return end
+        local base
+        if cfg.Flag ~= nil and tostring(cfg.Flag) ~= "" then
+            base = tostring(cfg.Flag)
+        else
+            base = tabObj.Name .. "/" .. sectionName .. "/" .. tostring(cfg.Name or fallbackName)
+        end
+        local key, n = base, 1
+        while configIndex[key] do
+            n = n + 1
+            key = base .. "#" .. n
+        end
+        local entry = { key = key, get = get, set = set }
+        configIndex[key] = entry
+        configList[#configList + 1] = entry
+        cs.cleanup(function()
+            if configIndex[key] == entry then configIndex[key] = nil end
+            local idx = table.find(configList, entry)
+            if idx then table.remove(configList, idx) end
+        end)
+    end
+
     local gui = make("ScreenGui", {
         Name = "SaltWareUI", ResetOnSpawn = false, IgnoreGuiInset = true,
         ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 50,
@@ -543,8 +613,6 @@ function Library:CreateWindow(config)
         return l
     end
 
-    -- soft gradient surface: a plain frame under the content (UIGradient directly on a
-    -- CanvasGroup would tint its children as well, so we never do that)
     local function sheen(parent, seqFn, rotation)
         local f = make("Frame", {
             Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1),
@@ -570,7 +638,6 @@ function Library:CreateWindow(config)
         return function() return hovering end
     end
 
-    -- generic drag tracker: connects InputChanged only while dragging
     local function trackDrag(input, onMove, onEnd)
         local startPos = Vector2.new(input.Position.X, input.Position.Y)
         local moveConn, endConn
@@ -596,9 +663,6 @@ function Library:CreateWindow(config)
         return stop
     end
 
-    ----------------------------------------------------------------------------
-    -- Icons (instances)
-    ----------------------------------------------------------------------------
     local iconImages = {}
     local function createIcon(parent, icon, size, colorFn, props)
         local holder = make("Frame", merge({
@@ -658,9 +722,6 @@ function Library:CreateWindow(config)
         return obj
     end
 
-    ----------------------------------------------------------------------------
-    -- Base GUI
-    ----------------------------------------------------------------------------
     local Root = make("Frame", { Name = "Root", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) }, gui)
 
     local Main = make("CanvasGroup", {
@@ -682,7 +743,6 @@ function Library:CreateWindow(config)
     corner(outline, 13)
     borderStroke(outline, 1)
 
-    -- click ripple (accent wash that expands from the pointer)
     local function ripple(btn, x, y)
         if Motion.Reduce or not btn.Parent then return end
         local sc = MainScale.Scale
@@ -700,7 +760,6 @@ function Library:CreateWindow(config)
         task.delay(0.6, function() if r.Parent then r:Destroy() end end)
     end
 
-    -- Topbar
     local Topbar = make("Frame", {
         Name = "Topbar", Size = UDim2.new(1, 0, 0, TOPBAR_H), BackgroundTransparency = 1, Active = true,
     }, Main)
@@ -755,7 +814,6 @@ function Library:CreateWindow(config)
     local CloseButton = topButton("close", -12, true)
     local MinButton = topButton("minimize", -46, false)
 
-    -- Search (PC)
     local Search = make("TextBox", {
         AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -82, 0.5, 0), Size = UDim2.fromOffset(150, 28),
         BorderSizePixel = 0, ClearTextOnFocus = false, PlaceholderText = "Search features...", Text = "",
@@ -779,7 +837,6 @@ function Library:CreateWindow(config)
         tween(Search, 0.25, { Size = UDim2.fromOffset(150, 28) })
     end)
 
-    -- Sidebar (desktop)
     local Sidebar = make("Frame", {
         Name = "Sidebar", Position = UDim2.fromOffset(0, TOPBAR_H),
         Size = UDim2.new(0, SIDEBAR_W, 1, -TOPBAR_H), BackgroundTransparency = 1,
@@ -797,7 +854,6 @@ function Library:CreateWindow(config)
     }, Sidebar)
     bind(TabList, "ScrollBarImageColor3", tk("Muted"))
 
-    -- sliding highlight behind the selected tab
     local Highlight = make("Frame", {
         Size = UDim2.new(1, 0, 0, TAB_H), BorderSizePixel = 0, Visible = false, ZIndex = 1,
     }, TabList)
@@ -815,7 +871,6 @@ function Library:CreateWindow(config)
         AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 14, 1, -10), Size = UDim2.new(1, -24, 0, 16),
     })
 
-    -- Content
     local Content = make("Frame", {
         Name = "Content", Position = UDim2.fromOffset(SIDEBAR_W, TOPBAR_H),
         Size = UDim2.new(1, -SIDEBAR_W, 1, -TOPBAR_H), BackgroundTransparency = 1,
@@ -828,7 +883,6 @@ function Library:CreateWindow(config)
     }, Content)
     bind(PageContainer, "ScrollBarImageColor3", tk("Muted"))
 
-    -- Mobile bottom bar
     local MobileBar = make("Frame", {
         AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -8),
         Size = UDim2.new(1, -16, 0, 54), BorderSizePixel = 0, Visible = false,
@@ -839,7 +893,6 @@ function Library:CreateWindow(config)
     list(MobileBar, 4, Enum.FillDirection.Horizontal)
     pad(MobileBar, 5, 5, 5, 5)
 
-    -- Resize handle (desktop)
     local ResizeHandle = make("TextButton", {
         AnchorPoint = Vector2.new(1, 1), Position = UDim2.fromScale(1, 1), Size = UDim2.fromOffset(20, 20),
         BackgroundTransparency = 1, Text = "", AutoButtonColor = false, ZIndex = 10,
@@ -856,7 +909,6 @@ function Library:CreateWindow(config)
         bind(a, "BackgroundColor3", tk("Muted")); bind(b, "BackgroundColor3", tk("Muted"))
     end
 
-    -- Mobile launcher (floating square with accent border, gentle pulse)
     local Launcher = make("TextButton", {
         Name = "Launcher", AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(50, 50),
         Position = UDim2.fromOffset(60, 200), BorderSizePixel = 0, Text = "", AutoButtonColor = false,
@@ -886,7 +938,6 @@ function Library:CreateWindow(config)
     end
     updatePulse()
 
-    -- Toasts
     local ToastHolder = make("Frame", {
         Name = "Toasts", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 12),
         Size = UDim2.fromOffset(264, 0), AutomaticSize = Enum.AutomaticSize.Y,
@@ -939,9 +990,6 @@ function Library:CreateWindow(config)
         end)
     end
 
-    ----------------------------------------------------------------------------
-    -- Persistence (throttled, validated; needs developer-provided Storage hooks)
-    ----------------------------------------------------------------------------
     local saveQueued = false
     local function persist()
         if not state.Ready or not storage or type(storage.Save) ~= "function" then return end
@@ -959,15 +1007,13 @@ function Library:CreateWindow(config)
                 Scale = state.Scale, Speed = state.SpeedName,
                 Size = { math.floor(state.Size.X + 0.5), math.floor(state.Size.Y + 0.5) },
                 Reduce = Motion.Reduce, ToggleKey = state.ToggleKey.Name,
+                Autoload = state.Autoload,
             }
             local ok, err = pcall(storage.Save, snapshot)
             if not ok then warn("[SaltWare] Storage.Save failed: " .. tostring(err)) end
         end)
     end
 
-    ----------------------------------------------------------------------------
-    -- Layout (PC / mobile)
-    ----------------------------------------------------------------------------
     local function titleX() return state.Mobile and 48 or (SIDEBAR_W + 16) end
 
     local function clampLauncher()
@@ -1085,9 +1131,6 @@ function Library:CreateWindow(config)
     function Window:Close() setOpen(false) end
     function Window:Toggle() setOpen(not state.Open) end
 
-    ----------------------------------------------------------------------------
-    -- Buttons (shared by CreateButton / CreateButtonRow)
-    ----------------------------------------------------------------------------
     local function rowFrame(parent)
         return make("Frame", {
             BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
@@ -1144,9 +1187,6 @@ function Library:CreateWindow(config)
         return btn, api
     end
 
-    ----------------------------------------------------------------------------
-    -- Search
-    ----------------------------------------------------------------------------
     local function tabMatches(tab, q)
         local n = 0
         for _, rec in ipairs(tab.Sections) do
@@ -1188,9 +1228,6 @@ function Library:CreateWindow(config)
         end
     end
 
-    ----------------------------------------------------------------------------
-    -- Tabs
-    ----------------------------------------------------------------------------
     local tabSeq = 0
     local selectTab
 
@@ -1236,7 +1273,6 @@ function Library:CreateWindow(config)
         local prev = state.Active
         state.Active = tab
 
-        -- title crossfade + slide
         local tx = titleX()
         PageTitle.Text = tab.Name
         PageSub.Text = tab.Description
@@ -1260,7 +1296,6 @@ function Library:CreateWindow(config)
         PageContainer.CanvasPosition = Vector2.zero
         tab.Page.Visible = true
 
-        -- staggered fade-in of the page cards
         for i, rec in ipairs(tab.Sections) do
             if not Motion.Reduce then
                 rec.body.GroupTransparency = 1
@@ -1319,6 +1354,7 @@ function Library:CreateWindow(config)
             Name = tostring(opts.Name or ("Tab " .. (#state.Tabs + 1))),
             Description = tostring(opts.Description or ""),
             Protected = opts.Protected == true,
+            NoConfig = opts.NoConfig == true,
             Order = opts.Order or (#state.Tabs + 1),
             Seq = tabSeq,
             Selected = false, Hover = false, Destroyed = false,
@@ -1335,7 +1371,6 @@ function Library:CreateWindow(config)
 
         local colorFn = function() return tab.Selected and state.Accent or Theme.Muted end
 
-        -- desktop button (absolute position; the highlight slides behind it)
         local btn = make("TextButton", {
             Size = UDim2.new(1, 0, 0, TAB_H), BackgroundTransparency = 1, BorderSizePixel = 0,
             Text = "", AutoButtonColor = false, ZIndex = 2,
@@ -1350,7 +1385,6 @@ function Library:CreateWindow(config)
         }, btn)
         bind(tab.Label, "TextColor3", function() return tab.Selected and Theme.Text or Theme.Muted end)
 
-        -- mobile button
         local mbtn = make("TextButton", {
             Size = UDim2.new(0.5, 0, 1, 0), BackgroundTransparency = 1, BorderSizePixel = 0,
             Text = "", AutoButtonColor = false, LayoutOrder = tab.Order,
@@ -1428,7 +1462,6 @@ function Library:CreateWindow(config)
             return true
         end
 
-        -- card shell shared by sections and banners
         local function makeCard(parent, height)
             local outer = make("Frame", {
                 BackgroundTransparency = 1, BorderSizePixel = 0,
@@ -1459,9 +1492,6 @@ function Library:CreateWindow(config)
             return outer, body, stroke
         end
 
-        ------------------------------------------------------------------------
-        -- Banner (logo card with gradient, decorative shapes and a soft shine)
-        ------------------------------------------------------------------------
         function tab:CreateBanner(cfg)
             cfg = cfg or {}
             local outer, body, stroke = makeCard(tab.Page, cfg.Height or 88)
@@ -1513,7 +1543,7 @@ function Library:CreateWindow(config)
                     Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center,
                 })
             end
-            -- gentle logo float
+
             local float = TweenService:Create(
                 logo, TweenInfo.new(2.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
                 { Position = UDim2.new(0, 16, 0.5, -4) })
@@ -1528,14 +1558,12 @@ function Library:CreateWindow(config)
             end)
         end
 
-        ------------------------------------------------------------------------
-        -- Sections + components
-        ------------------------------------------------------------------------
         function tab:CreateSection(title, icon)
             if type(title) == "table" then
                 icon = title.Icon
                 title = title.Name
             end
+            local secName = tostring(title or "Section")
             local sScope = tab.Scope.child()
             local outer, frame, outerStroke = makeCard(tab.Page, nil)
             pad(frame, 12, 12, 10, 10)
@@ -1578,14 +1606,12 @@ function Library:CreateWindow(config)
                 outer:Destroy()
             end
 
-            -- Custom container: returns a Frame you can fill with your own instances
             function section:CreateCustom(height)
                 return make("Frame", {
                     BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, height or 40),
                 }, frame)
             end
 
-            -- Button ------------------------------------------------------------
             function section:CreateButton(cfg)
                 cfg = cfg or {}
                 local cs = sScope.child()
@@ -1594,7 +1620,6 @@ function Library:CreateWindow(config)
                 return finish(api, cs, btn2)
             end
 
-            -- Row of equal-width buttons (like quick-action grids)
             function section:CreateButtonRow(cfgs)
                 local cs = sScope.child()
                 cfgs = cfgs or {}
@@ -1612,7 +1637,6 @@ function Library:CreateWindow(config)
                 return finish(apis, cs, row)
             end
 
-            -- Toggle ------------------------------------------------------------
             function section:CreateToggle(cfg)
                 cfg = cfg or {}
                 local cs = sScope.child()
@@ -1661,10 +1685,12 @@ function Library:CreateWindow(config)
                 function api:Get() return value end
                 function api:SetName(t) nameL.Text = tostring(t) end
                 function api:SetDescription(t) descL.Text = tostring(t or ""); descL.Visible = (t ~= nil and t ~= "") end
+                trackConfig(cs, tab, secName, cfg, "Toggle",
+                    function() return value end,
+                    function(v) if type(v) == "boolean" then set(v) end end)
                 return finish(api, cs, row)
             end
 
-            -- Slider ------------------------------------------------------------
             function section:CreateSlider(cfg)
                 cfg = cfg or {}
                 local cs = sScope.child()
@@ -1757,10 +1783,12 @@ function Library:CreateWindow(config)
                 end
                 function api:Get() return value end
                 function api:SetName(t) nameL.Text = tostring(t) end
+                trackConfig(cs, tab, secName, cfg, "Slider",
+                    function() return value end,
+                    function(v) if type(v) == "number" then api:Set(v) end end)
                 return finish(api, cs, row)
             end
 
-            -- Dropdown ----------------------------------------------------------
             function section:CreateDropdown(cfg)
                 cfg = cfg or {}
                 local cs = sScope.child()
@@ -1776,7 +1804,7 @@ function Library:CreateWindow(config)
                 }, row)
                 corner(header, 8)
                 hoverable(cs, header, "SurfaceHover", "SurfaceActive")
-                themedText(header, cfg.Name or "Dropdown", 12, Enum.Font.GothamMedium, "Text", {
+                local nameL = themedText(header, cfg.Name or "Dropdown", 12, Enum.Font.GothamMedium, "Text", {
                     Position = UDim2.fromOffset(12, 0), Size = UDim2.new(0.5, -12, 1, 0),
                     TextTruncate = Enum.TextTruncate.AtEnd,
                 })
@@ -1868,20 +1896,31 @@ function Library:CreateWindow(config)
                     if table.find(options, v) and v ~= selected then choose(v, silent) end
                 end
                 function api:Get() return selected end
+                function api:SetName(t) nameL.Text = tostring(t) end
                 function api:SetOptions(newOptions, newDefault)
                     options = table.clone(newOptions or {})
                     rebuild()
                     if newDefault ~= nil and table.find(options, newDefault) then
                         choose(newDefault, true)
                     elseif not table.find(options, selected) then
-                        choose(options[1], true)
+                        if options[1] ~= nil then
+                            choose(options[1], true)
+                        else
+                            selected = nil
+                            valueL.Text = "None"
+                        end
                     end
                 end
+                trackConfig(cs, tab, secName, cfg, "Dropdown",
+                    function()
+                        local t = type(selected)
+                        if t == "string" or t == "number" or t == "boolean" then return selected end
+                        return nil
+                    end,
+                    function(v) api:Set(v) end)
                 return finish(api, cs, row)
             end
 
-            -- Keybind -----------------------------------------------------------
-            -- Callback(Key) fires when the bound key is pressed; OnChange(Key) fires when it is rebound.
             function section:CreateKeybind(cfg)
                 cfg = cfg or {}
                 local cs = sScope.child()
@@ -1948,10 +1987,19 @@ function Library:CreateWindow(config)
                 function api:Get() return entry.Key end
                 function api:SetName(t) nameL.Text = tostring(t) end
                 function api:SetDescription(t) descL.Text = tostring(t or ""); descL.Visible = (t ~= nil and t ~= "") end
+                trackConfig(cs, tab, secName, cfg, "Keybind",
+                    function() return entry.Key and entry.Key.Name or false end,
+                    function(v)
+                        if v == false then
+                            setKey(nil)
+                        elseif type(v) == "string" then
+                            local ok, kc = pcall(function() return Enum.KeyCode[v] end)
+                            if ok and kc then setKey(kc) end
+                        end
+                    end)
                 return finish(api, cs, row)
             end
 
-            -- Input -------------------------------------------------------------
             function section:CreateInput(cfg)
                 cfg = cfg or {}
                 local cs = sScope.child()
@@ -1984,15 +2032,22 @@ function Library:CreateWindow(config)
                 function api:Get() return box.Text end
                 function api:SetName(t) nameL.Text = tostring(t) end
                 api.TextBox = box
+                trackConfig(cs, tab, secName, cfg, "Input",
+                    function() return box.Text end,
+                    function(v)
+                        if type(v) == "string" and v ~= box.Text then
+                            box.Text = v
+                            safeCall(cfg.Callback, v, false)
+                        end
+                    end)
                 return finish(api, cs, row)
             end
 
-            -- Color selector (preset swatches) ----------------------------------
             function section:CreateColorSelector(cfg)
                 cfg = cfg or {}
                 local cs = sScope.child()
                 local colors = cfg.Colors or {}
-                local current = cfg.Default
+                local current = typeof(cfg.Default) == "Color3" and cfg.Default or nil
                 local row = rowFrame(frame)
                 list(row, 8)
                 themedText(row, cfg.Name or "Color", 12, Enum.Font.GothamMedium, "Text", {
@@ -2017,41 +2072,63 @@ function Library:CreateWindow(config)
                     end
                 end
                 for i, entry in ipairs(colors) do
-                    local color = entry.Color or entry
-                    local sw = make("TextButton", {
-                        Size = UDim2.fromOffset(24, 24), BackgroundColor3 = color, BorderSizePixel = 0,
-                        Text = "", AutoButtonColor = false, LayoutOrder = i,
-                    }, holder)
-                    corner(sw, 12)
-                    local sc = make("UIScale", { Scale = 1 }, sw)
-                    local ring = make("UIStroke", {
-                        Thickness = 2, Transparency = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-                    }, sw)
-                    bind(ring, "Color", tk("Text"))
-                    swatches[#swatches + 1] = { color = color, ring = ring }
-                    cs.connect(sw.MouseEnter, function() tween(sc, 0.2, { Scale = 1.18 }, Enum.EasingStyle.Back) end)
-                    cs.connect(sw.MouseLeave, function() tween(sc, 0.2, { Scale = 1 }) end)
-                    cs.connect(sw.MouseButton1Down, function() tween(sc, 0.08, { Scale = 0.9 }) end)
-                    cs.connect(sw.MouseButton1Click, function()
-                        current = color
-                        paint()
-                        tween(sc, 0.25, { Scale = 1.18 }, Enum.EasingStyle.Back)
-                        safeCall(cfg.Callback, color)
-                    end)
+
+                    local color
+                    if typeof(entry) == "Color3" then
+                        color = entry
+                    elseif type(entry) == "table" and typeof(entry.Color) == "Color3" then
+                        color = entry.Color
+                    end
+                    if color then
+                        local sw = make("TextButton", {
+                            Size = UDim2.fromOffset(24, 24), BackgroundColor3 = color, BorderSizePixel = 0,
+                            Text = "", AutoButtonColor = false, LayoutOrder = i,
+                        }, holder)
+                        corner(sw, 12)
+                        local sc = make("UIScale", { Scale = 1 }, sw)
+                        local ring = make("UIStroke", {
+                            Thickness = 2, Transparency = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+                        }, sw)
+                        bind(ring, "Color", tk("Text"))
+                        swatches[#swatches + 1] = { color = color, ring = ring }
+                        cs.connect(sw.MouseEnter, function() tween(sc, 0.2, { Scale = 1.18 }, Enum.EasingStyle.Back) end)
+                        cs.connect(sw.MouseLeave, function() tween(sc, 0.2, { Scale = 1 }) end)
+                        cs.connect(sw.MouseButton1Down, function() tween(sc, 0.08, { Scale = 0.9 }) end)
+                        cs.connect(sw.MouseButton1Click, function()
+                            current = color
+                            paint()
+                            tween(sc, 0.25, { Scale = 1.18 }, Enum.EasingStyle.Back)
+                            safeCall(cfg.Callback, color)
+                        end)
+                    end
                 end
                 paint()
                 reg(row, cfg.Name)
                 local api = {}
                 function api:Set(color, silent)
+                    if typeof(color) ~= "Color3" then return end
                     current = color
                     paint()
                     if not silent then safeCall(cfg.Callback, color) end
                 end
                 function api:Get() return current end
+                trackConfig(cs, tab, secName, cfg, "Color",
+                    function()
+                        if not current then return false end
+                        return {
+                            math.floor(current.R * 255 + 0.5), math.floor(current.G * 255 + 0.5),
+                            math.floor(current.B * 255 + 0.5),
+                        }
+                    end,
+                    function(v)
+                        if type(v) == "table" and type(v[1]) == "number" and type(v[2]) == "number" and type(v[3]) == "number" then
+                            api:Set(Color3.fromRGB(
+                                math.clamp(v[1], 0, 255), math.clamp(v[2], 0, 255), math.clamp(v[3], 0, 255)))
+                        end
+                    end)
                 return finish(api, cs, row)
             end
 
-            -- Label / Paragraph / Divider ---------------------------------------
             function section:CreateLabel(text)
                 local cs = sScope.child()
                 local l = themedText(frame, text, 12, Enum.Font.Gotham, "Muted", {
@@ -2109,9 +2186,6 @@ function Library:CreateWindow(config)
     end
     Window.AddTab = Window.CreateTab
 
-    ----------------------------------------------------------------------------
-    -- Public setters
-    ----------------------------------------------------------------------------
     function Window:SetTheme(name)
         if not Themes[name] then return false end
         state.ThemeName = name
@@ -2141,7 +2215,7 @@ function Library:CreateWindow(config)
     function Window:SetScale(s)
         if type(s) ~= "number" then return false end
         state.Scale = snapScale(s)
-        -- layout() only touches MainScale while the window is closed, so apply it live here
+
         if state.Open then
             tween(MainScale, 0.3, { Scale = state.Scale }, Enum.EasingStyle.Back)
         else
@@ -2222,20 +2296,115 @@ function Library:CreateWindow(config)
         if lg then lg:Destroy() end
         table.clear(bindings)
         table.clear(keybinds)
+        table.clear(configList)
+        table.clear(configIndex)
     end
 
-    ----------------------------------------------------------------------------
-    -- Built-in Settings tab (protected)
-    ----------------------------------------------------------------------------
+    function Window:GetConfigData()
+        local values = {}
+        for _, e in ipairs(configList) do
+            local ok, v = pcall(e.get)
+            if ok and v ~= nil then values[e.key] = v end
+        end
+        return { Version = 1, Values = values }
+    end
+
+    function Window:ApplyConfigData(data)
+        if type(data) ~= "table" or type(data.Values) ~= "table" then
+            return false, "Invalid config"
+        end
+        local applied = 0
+        for _, e in ipairs(table.clone(configList)) do
+            local v = data.Values[e.key]
+            if v ~= nil then
+                local ok, err = pcall(e.set, v)
+                if ok then
+                    applied = applied + 1
+                else
+                    warn("[SaltWare] config value '" .. e.key .. "' failed: " .. tostring(err))
+                end
+            end
+        end
+        return true, applied
+    end
+
+    function Window:ListConfigs()
+        local ok, names = pcall(cfgStore.List)
+        local out = {}
+        if ok and type(names) == "table" then
+            for _, n in ipairs(names) do
+                if type(n) == "string" then out[#out + 1] = n end
+            end
+        end
+        return out
+    end
+
+    function Window:SaveConfig(name)
+        name = sanitizeName(name)
+        if name == "" then return false, "Invalid config name" end
+        local ok, err = pcall(cfgStore.Write, name, Window:GetConfigData())
+        if not ok then return false, tostring(err) end
+        return true
+    end
+
+    function Window:LoadConfig(name)
+        name = sanitizeName(name)
+        if name == "" then return false, "Invalid config name" end
+        local ok, data = pcall(cfgStore.Read, name)
+        if not ok then return false, "Config not found" end
+        return Window:ApplyConfigData(data)
+    end
+
+    function Window:DeleteConfig(name)
+        name = sanitizeName(name)
+        if name == "" then return false, "Invalid config name" end
+        local ok, err = pcall(cfgStore.Delete, name)
+        if not ok then return false, tostring(err) end
+        if state.Autoload == name then
+            state.Autoload = nil
+            persist()
+        end
+        return true
+    end
+
+    function Window:SetAutoload(name)
+        if name == nil or name == "" then
+            state.Autoload = nil
+        else
+            local n = sanitizeName(name)
+            if n == "" then return false end
+            state.Autoload = n
+        end
+        persist()
+        return true
+    end
+
+    function Window:GetAutoload() return state.Autoload end
+
+    function Window:LoadAutoload()
+        if not state.Autoload then return false, "No autoload config" end
+        return Window:LoadConfig(state.Autoload)
+    end
+
+    function Window:ExportConfig()
+        return HttpService:JSONEncode(Window:GetConfigData())
+    end
+
+    function Window:ImportConfig(text)
+        if type(text) ~= "string" or text == "" then return false, "Empty text" end
+        local ok, data = pcall(function() return HttpService:JSONDecode(text) end)
+        if not ok then return false, "Invalid config text" end
+        return Window:ApplyConfigData(data)
+    end
+
     local function buildSettings()
         local tab = Window:CreateTab({
-            Name = "Settings", Icon = "settings", Protected = true,
+            Name = "Settings", Icon = "settings", Protected = true, NoConfig = true,
             Description = "Personalize " .. state.Name, Order = 1000, NoAutoSelect = true,
         })
 
         local appearance = tab:CreateSection("Appearance", "settings")
 
-        -- theme preview cards
         local cardsHolder = appearance:CreateCustom(92)
         list(cardsHolder, 8, Enum.FillDirection.Horizontal)
         local cardRings = {}
@@ -2360,6 +2529,147 @@ function Library:CreateWindow(config)
             end,
         })
 
+        local cfgSec = tab:CreateSection("Configs", "star")
+        cfgSec:CreateLabel("Saves every toggle, slider, dropdown, keybind, input and color of this script.")
+        if not cfgPersistent then
+            cfgSec:CreateLabel("This executor has no file support: configs only last until you leave the game. Use Copy / Paste to keep them.")
+        end
+
+        local function toast(text)
+            Window:Notify({ Title = "Configs", Content = text })
+        end
+
+        local selectedCfg
+        local cfgDropdown, autoLabel, nameInput, importInput
+
+        local function autoText()
+            return "Autoload: " .. (state.Autoload or "none")
+        end
+
+        local function refreshConfigs(preferred)
+            local names = Window:ListConfigs()
+            local pick = preferred
+            if not (pick and table.find(names, pick)) then
+                pick = (selectedCfg and table.find(names, selectedCfg)) and selectedCfg or names[1]
+            end
+            cfgDropdown:SetOptions(names, pick)
+            selectedCfg = cfgDropdown:Get()
+            autoLabel:Set(autoText())
+        end
+
+        do
+            local names = Window:ListConfigs()
+            local first = (state.Autoload and table.find(names, state.Autoload)) and state.Autoload or names[1]
+            cfgDropdown = cfgSec:CreateDropdown({
+                Name = "Saved configs", Options = names, Default = first,
+                Callback = function(v) selectedCfg = v end,
+            })
+            selectedCfg = cfgDropdown:Get()
+        end
+
+        nameInput = cfgSec:CreateInput({ Name = "Config name", Placeholder = "Type a name and press Save" })
+        autoLabel = cfgSec:CreateLabel(autoText())
+
+        cfgSec:CreateButtonRow({
+            {
+                Name = "Save", Icon = "star",
+                Callback = function()
+                    local typed = sanitizeName(nameInput:Get())
+                    local name = typed ~= "" and typed or selectedCfg
+                    if not name or name == "" then toast("Type a config name first.") return end
+                    local ok, err = Window:SaveConfig(name)
+                    if ok then
+                        nameInput:Set("")
+                        refreshConfigs(name)
+                        toast("Saved '" .. name .. "'.")
+                    else
+                        toast("Save failed: " .. tostring(err))
+                    end
+                end,
+            },
+            {
+                Name = "Load", Icon = "bolt",
+                Callback = function()
+                    if not selectedCfg then toast("Select a config first.") return end
+                    local ok, info = Window:LoadConfig(selectedCfg)
+                    if ok then
+                        toast("Loaded '" .. selectedCfg .. "' (" .. tostring(info) .. " values).")
+                    else
+                        toast("Load failed: " .. tostring(info))
+                    end
+                end,
+            },
+            {
+                Name = "Delete", Icon = "close",
+                Callback = function()
+                    if not selectedCfg then toast("Select a config first.") return end
+                    local name = selectedCfg
+                    local ok, err = Window:DeleteConfig(name)
+                    if ok then
+                        refreshConfigs()
+                        toast("Deleted '" .. name .. "'.")
+                    else
+                        toast("Delete failed: " .. tostring(err))
+                    end
+                end,
+            },
+        })
+
+        cfgSec:CreateButtonRow({
+            {
+                Name = "Set autoload", Icon = "rocket",
+                Callback = function()
+                    if not selectedCfg then toast("Select a config first.") return end
+                    Window:SetAutoload(selectedCfg)
+                    autoLabel:Set(autoText())
+                    toast("'" .. selectedCfg .. "' will load on start.")
+                end,
+            },
+            {
+                Name = "Clear autoload", Icon = "minimize",
+                Callback = function()
+                    Window:SetAutoload(nil)
+                    autoLabel:Set(autoText())
+                    toast("Autoload disabled.")
+                end,
+            },
+            {
+                Name = "Refresh", Icon = "grid",
+                Callback = function()
+                    refreshConfigs()
+                    toast("Config list refreshed.")
+                end,
+            },
+        })
+
+        cfgSec:CreateDivider()
+        cfgSec:CreateButton({
+            Name = "Copy current config", Description = "Copies the current state to your clipboard so you can share or back it up",
+            Icon = "other",
+            Callback = function()
+                local clip = setclipboard or toclipboard
+                if type(clip) ~= "function" then
+                    toast("Clipboard is not supported by this executor.")
+                    return
+                end
+                local ok, err = pcall(clip, Window:ExportConfig())
+                toast(ok and "Config copied to clipboard." or ("Copy failed: " .. tostring(err)))
+            end,
+        })
+        importInput = cfgSec:CreateInput({
+            Name = "Paste config", Placeholder = "Paste copied config text here",
+            Callback = function(text)
+                if text == nil or text == "" then return end
+                local ok, info = Window:ImportConfig(text)
+                importInput:Set("")
+                if ok then
+                    toast("Config applied (" .. tostring(info) .. " values). Press Save to keep it.")
+                else
+                    toast("Import failed: " .. tostring(info))
+                end
+            end,
+        })
+
         local about = tab:CreateSection("About", "profile")
         local head = about:CreateCustom(48)
         aboutRefs.logo = make("ImageLabel", {
@@ -2383,12 +2693,9 @@ function Library:CreateWindow(config)
         return tab
     end
 
-    ----------------------------------------------------------------------------
-    -- Demo (only when Demo = true). Every callback only prints.
-    ----------------------------------------------------------------------------
     local function buildDemo()
         local tab = Window:CreateTab({
-            Name = "Demo", Icon = "grid", Order = 900, NoAutoSelect = true,
+            Name = "Demo", Icon = "grid", Order = 900, NoAutoSelect = true, NoConfig = true,
             Description = "Component preview (callbacks only print)",
         })
         local s1 = tab:CreateSection("Components", "rocket")
@@ -2427,15 +2734,11 @@ function Library:CreateWindow(config)
 
     buildSettings()
 
-    -- Demo is OFF unless explicitly enabled: Demo = true (or Library.Demo = true before CreateWindow)
     local demoFlag = config.Demo
     if demoFlag == nil then demoFlag = config.demo end
     if demoFlag == nil then demoFlag = Library.Demo end
     if demoFlag == true then Window:ShowDemo() end
 
-    ----------------------------------------------------------------------------
-    -- Input wiring
-    ----------------------------------------------------------------------------
     scope.connect(UserInputService.InputBegan, function(input, processed)
         if processed or state.Listening then return end
         if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
@@ -2459,7 +2762,6 @@ function Library:CreateWindow(config)
         tween(Main, 0.35, { Size = UDim2.fromOffset(Main.Size.X.Offset, state.Minimized and TOPBAR_H or h) }, Enum.EasingStyle.Back)
     end)
 
-    -- window drag (desktop)
     scope.connect(Topbar.InputBegan, function(input)
         if state.Mobile then return end
         if input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
@@ -2470,7 +2772,6 @@ function Library:CreateWindow(config)
         end, clampWindow)
     end)
 
-    -- window resize (desktop)
     scope.connect(ResizeHandle.InputBegan, function(input)
         if state.Mobile then return end
         if input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
@@ -2487,7 +2788,6 @@ function Library:CreateWindow(config)
         end, function() persist() end)
     end)
 
-    -- mobile launcher: tap = toggle, drag = move
     scope.connect(Launcher.InputBegan, function(input)
         if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
         local start = Launcher.Position
@@ -2514,9 +2814,6 @@ function Library:CreateWindow(config)
     layout()
     state.Ready = true
 
-    ----------------------------------------------------------------------------
-    -- Loading screen (card with progress steps) -> main interface
-    ----------------------------------------------------------------------------
     task.spawn(function()
         local lg = make("ScreenGui", {
             Name = "SaltWareLoading", ResetOnSpawn = false, IgnoreGuiInset = true,
@@ -2581,7 +2878,6 @@ function Library:CreateWindow(config)
         local function alive() return not state.Destroyed and lg.Parent ~= nil end
         local W = Motion.Reduce and 0.05 or 1
 
-        -- card pop-in
         tween(dim, 0.3, { BackgroundTransparency = 0.25 })
         tween(card, 0.35, { GroupTransparency = 0 })
         tween(cardScale, 0.5, { Scale = 1 }, Enum.EasingStyle.Back)
@@ -2637,6 +2933,16 @@ function Library:CreateWindow(config)
                 Title = state.Name,
                 Content = state.Mobile and "Tap the icon to open or close the menu."
                     or ("Press " .. state.ToggleKey.Name .. " to toggle the menu."),
+            })
+        end
+
+        if state.Autoload then
+            local name = state.Autoload
+            local ok, info = Window:LoadConfig(name)
+            Window:Notify({
+                Title = "Configs",
+                Content = ok and ("Autoloaded '" .. name .. "' (" .. tostring(info) .. " values).")
+                    or ("Autoload failed: " .. tostring(info)),
             })
         end
     end)
