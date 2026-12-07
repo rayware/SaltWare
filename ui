@@ -24,6 +24,9 @@ local AssetIcons = {
     more = "rbxassetid://133222725654410",
     eye = "rbxassetid://109852950607121",
     rocket = "rbxassetid://96041201123190",
+    star = "rbxassetid://91844070870403",
+    bolt = "rbxassetid://79912652703928",
+    lightning = "rbxassetid://79912652703928",
 }
 
 local AssetIconsLight = {
@@ -34,6 +37,9 @@ local AssetIconsLight = {
     dots = "rbxassetid://78410836659961",
     more = "rbxassetid://78410836659961",
     rocket = "rbxassetid://137763564287400",
+    star = "rbxassetid://109592139643210",
+    bolt = "rbxassetid://103450744882944",
+    lightning = "rbxassetid://103450744882944",
     profile = "rbxassetid://81121030762842",
     user = "rbxassetid://81121030762842",
 }
@@ -269,23 +275,6 @@ IconBuilders.search = function(c)
         iconRing(c, 2, 2, 11, 11, 1.7),
         iconBar(c, 13.6, 13.6, 5.2, 1.8, 45),
     }
-end
-
-IconBuilders.bolt = function(c)
-    return {
-        iconBar(c, 9.6, 5.2, 8.6, 1.8, 62),
-        iconBar(c, 8.4, 12.8, 8.6, 1.8, 62),
-        iconBar(c, 9, 9, 6, 1.8, 0),
-    }
-end
-
-IconBuilders.star = function(c)
-    local parts = {}
-    for i = 0, 4 do
-        local a = math.rad(i * 72)
-        parts[#parts + 1] = iconBar(c, 9 + 3.6 * math.sin(a), 9.6 - 3.6 * math.cos(a), 9, 1.8, i * 72 + 90)
-    end
-    return parts
 end
 
 Library.IconKit = { Bar = iconBar, Ring = iconRing }
