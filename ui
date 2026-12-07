@@ -132,15 +132,17 @@ local function tween(obj, duration, props, style, direction)
         style or Enum.EasingStyle.Quint,
         direction or Enum.EasingDirection.Out
     )
-    local tw = TweenService:Create(obj, info, props)
-    for prop in pairs(props) do store[prop] = tw end
-    tw.Completed:Once(function()
-        for prop in pairs(props) do
+    local first
+    for prop, value in pairs(props) do
+        local tw = TweenService:Create(obj, info, { [prop] = value })
+        store[prop] = tw
+        tw.Completed:Once(function()
             if store[prop] == tw then store[prop] = nil end
-        end
-    end)
-    tw:Play()
-    return tw
+        end)
+        tw:Play()
+        first = first or tw
+    end
+    return first
 end
 
 local function merge(a, b)
@@ -275,6 +277,25 @@ IconBuilders.search = function(c)
         iconRing(c, 2, 2, 11, 11, 1.7),
         iconBar(c, 13.6, 13.6, 5.2, 1.8, 45),
     }
+end
+
+IconBuilders.bolt = function(c)
+    return {
+        iconBar(c, 9.6, 5.2, 8.6, 1.8, 62),
+        iconBar(c, 8.4, 12.8, 8.6, 1.8, 62),
+        iconBar(c, 9, 9, 6, 1.8, 0),
+    }
+end
+
+IconBuilders.lightning = IconBuilders.bolt
+
+IconBuilders.star = function(c)
+    local parts = {}
+    for i = 0, 4 do
+        local a = math.rad(i * 72)
+        parts[#parts + 1] = iconBar(c, 9 + 3.6 * math.sin(a), 9.6 - 3.6 * math.cos(a), 9, 1.8, i * 72 + 90)
+    end
+    return parts
 end
 
 Library.IconKit = { Bar = iconBar, Ring = iconRing }
@@ -569,6 +590,10 @@ function Library:CreateWindow(config)
         if key == "Accent" then return function() return state.Accent end end
         return function() return Theme[key] end
     end
+    local function accentIsLight()
+        local c = state.Accent
+        return (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) > 0.62
+    end
     local function applyAll(animate)
         local alive = {}
         for _, b in ipairs(bindings) do
@@ -681,6 +706,31 @@ function Library:CreateWindow(config)
                 iconImages[#iconImages + 1] = { img = img, dark = assetId, light = lightId }
                 if state.ThemeName == "Light" then img.Image = lightId end
             end
+            task.spawn(function()
+                local waited = 0
+                while img.Parent and not img.IsLoaded and waited < 10 do
+                    task.wait(0.25)
+                    waited = waited + 0.25
+                end
+                if not img.Parent or img.IsLoaded then return end
+                warn("[SaltWare] icon image did not load: " .. tostring(img.Image)
+                    .. " (use the Image asset ID, not the Decal ID, and make sure the asset is approved)")
+                if builder then
+                    img.Visible = false
+                    local canvas = make("Frame", {
+                        BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5),
+                        Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(18, 18),
+                    }, holder)
+                    make("UIScale", { Scale = size / 18 }, canvas)
+                    local ok, parts = pcall(builder, canvas)
+                    if ok and type(parts) == "table" then
+                        obj.Parts = parts
+                        for _, part in ipairs(parts) do
+                            bind(part.inst, part.prop, function() return obj.ColorFn() end)
+                        end
+                    end
+                end
+            end)
         elseif builder then
             local canvas = make("Frame", {
                 BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5),
@@ -1645,6 +1695,11 @@ function Library:CreateWindow(config)
                     Position = value and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
                 }, track)
                 corner(knob, 7)
+                local function knobColor()
+                    if value and accentIsLight() then return Color3.fromRGB(13, 14, 17) end
+                    return Color3.new(1, 1, 1)
+                end
+                bind(knob, "BackgroundColor3", knobColor)
                 local hit = make("TextButton", {
                     Position = UDim2.fromOffset(0, -8), Size = UDim2.new(1, 0, 1, 16),
                     BackgroundTransparency = 1, Text = "", ZIndex = 3,
@@ -1654,6 +1709,7 @@ function Library:CreateWindow(config)
                     tween(knob, 0.3, {
                         Position = value and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
                         Size = UDim2.fromOffset(14, 14),
+                        BackgroundColor3 = knobColor(),
                     }, Enum.EasingStyle.Back)
                 end
                 local function set(v, silent)
